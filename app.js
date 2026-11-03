@@ -193,6 +193,26 @@ function unitHTML(u, i) {
   const qd = qsDayOf(u); const qb = qd && (curBook().qs || []).length ? `<button type="button" class="qs-open" data-qs-day="${qd}">💬 ${qsDayLabel(qd)} 나눔 질문</button>` : '';
   return `<section class="unit" id="${u.id}" data-ui="${i}"><div class="card">${html}${qb}${extraHTML(u)}</div></section>`;
 }
+/* ---------------- 내려받기 자료 (본문 질문 사이에 넣는 PDF 등) ----------------
+ * 파일은 GitHub의 files/ 폴더에 두고, 아래 목록에 '어느 교재·몇 과·어느 문장 뒤'를 적으면 그 자리에 카드가 나타납니다.
+ * match: 그 문장에 들어 있는 글자(판이 달라도 찾아감) · ids: 정확한 문단 번호(있으면 먼저) */
+const DOWNLOADS = [
+  { series: 'jeja', no: 8, ids: ['M08-B020'], match: /입영\s*통지서/, title: '그리스도의 군대 입영 통지서', sub: 'PDF · A4 1장 — 인쇄해서 직접 써 보세요', file: 'files/enlistment-notice.pdf', name: '그리스도의 군대 입영 통지서.pdf' },
+];
+function placeDownloads(r) {
+  const L = cur(), bk = curBook(); if (!L || !bk) return;
+  DOWNLOADS.filter(d => d.series === (bk.series || bk.id) && String(d.no) === String(L.no)).forEach(d => {
+    let el = (d.ids || []).map(id => $(`.blk[data-id="${id}"]`, r)).find(Boolean);
+    if (!el && d.match) el = $$('.blk[data-id]', r).find(b => d.match.test(b.textContent));
+    if (!el) return;
+    let at = el; while (at.nextElementSibling && at.nextElementSibling.classList.contains('ans-box')) at = at.nextElementSibling;
+    const card = document.createElement('div'); card.className = 'dl-card';
+    card.innerHTML = `<span class="dl-ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path></svg><b>PDF</b></span>
+      <span class="dl-t"><b>${esc(d.title)}</b><small>${esc(d.sub || '')}</small></span>
+      <span class="dl-act"><a href="${d.file}" target="_blank" rel="noopener">열어 보기</a><a class="primary" href="${d.file}" download="${esc(d.name || '')}">내려받기</a></span>`;
+    at.after(card);
+  });
+}
 function heroHTML(L) {
   if (!L.cover) return '';
   const epi = L.cover.blocks.find(b => b.t === 'indent'), cite = L.cover.blocks.find(b => b.t === 'cite');
@@ -249,6 +269,7 @@ function renderReader() {
     html = `<div class="page-wrap bk">${heroHTML(L)}${L.body.map(unitHTML).join('')}</div>`;
   }
   r.innerHTML = html;
+  placeDownloads(r);
   if (!$('#qs').hidden) { qsDay = null; qsEdit = false; renderQs(); }
   if (tts) tts.rerendered();
   $('#top-lesson').textContent = (lessonNo(L) ? L.no + '과 ' : '') + L.title;

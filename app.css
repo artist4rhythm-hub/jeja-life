@@ -997,3 +997,15 @@ body.mink-on .pendock{right:auto;left:calc(260px + 16px)}
 @media (max-width:1199px){body.mink-on .pendock{left:calc(240px + 16px)}}
 /* 책처럼: 한글을 글자 단위로 줄바꿈해 양쪽 정렬 간격이 고르게 */
 body.al-book .bk p.blk:not(.right):not(.cite),body.al-book .bk .trb .tl-ja,body.al-book .hero .hero-sub,body.al-book .hero .epi,body.al-book .hero .hero-note{word-break:normal;line-break:strict}
+
+/* v0.24 내려받기 카드 (본문 질문 사이) */
+.dl-card{display:flex;align-items:center;gap:14px;margin:6px 0 18px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface,var(--bg));font-family:var(--sans);font-size:14px;line-height:1.4}
+.dl-ic{flex:none;width:46px;height:52px;border-radius:8px;background:#b3261e;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.dl-ic b{font-size:10px;letter-spacing:1px}
+.dl-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dl-t b{font-size:15px;color:var(--ink)}
+.dl-t small{font-size:12px;color:var(--muted)}
+.dl-act{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.dl-act a{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:13px;font-weight:500;white-space:nowrap}
+.dl-act a.primary{background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
+@media (max-width:520px){.dl-card{flex-wrap:wrap}.dl-act{width:100%;justify-content:stretch}.dl-act a{flex:1;justify-content:center}}
