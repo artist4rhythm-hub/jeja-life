@@ -73,7 +73,9 @@ const Store = (() => {
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const inline = s => linkRefs(esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<i>$2</i>'));
+/* 본문 속 성경 인용: “…” 바로 뒤에 성경 주소가 오면 그 인용문을 성경 구절 글씨로 표시 */
+const VQ_RE = /(“|&quot;|‘|&#39;)([^“”‘’<>]{4,600}?)(”|&quot;|’|&#39;)(\s*\(?\s*)(?=<span class="vref")/g;
+const inline = s => linkRefs(esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<i>$2</i>')).replace(VQ_RE, '<span class="vq">$1$2$3</span>$4');
 const plain = s => String(s || '').replace(/\*\*/g, '').replace(/(^|[^*])\*([^*\s][^*]*?)\*/g, '$1$2');
 const uidGen = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const mq = matchMedia('(max-width:759px)');
@@ -105,28 +107,42 @@ function chosenEdition(sr) {
   return eds.find(b => b.id === Store.pref('ed_' + sr, '')) || eds.find(b => b.seriesDefault) || eds[0];
 }
 const bookLabel = b => b ? (b.title + (b.edition ? ' · ' + b.edition : '')) : '';
-async function loadLibrary() {
-  let lib = await B.getLibrary(); lib = Array.isArray(lib) ? lib : [];
+function prepLibrary(lib) {
+  lib = Array.isArray(lib) ? lib : [];
   if (!lib.some(b => b.id === 'jeja')) lib.unshift({ ...JEJA });
   lib = lib.map(b => b.id === 'jeja' ? { ...JEJA, ...b, series: b.series || 'jeja', edition: b.edition || JEJA.edition } : b);
-  st.library = lib.sort((a, b) => (a.order || 99) - (b.order || 99));
+  return lib.sort((a, b) => (a.order || 99) - (b.order || 99));
+}
+async function loadLibrary() {
+  // 서재 목록: 기기 저장본으로 바로 열고, 관리자가 바꾼 내용이 있으면 뒤에서 받아 반영
+  st.library = prepLibrary(await B.getLibrary(fresh => { st.library = prepLibrary(fresh); if (document.body.classList.contains('lib-on')) showLibrary(); }));
   return st.library;
 }
 async function loadBookIndex(id) {
   if (st.indexes[id]) return st.indexes[id];
   const b = bookById(id); if (!b || !canSee(b)) return null;
-  const ix = await B.getIndex(b.indexDoc || (id === 'jeja' ? '_index' : '_index_' + id));
+  const ix = await B.getIndex(b.indexDoc || (id === 'jeja' ? '_index' : '_index_' + id), fresh => {
+    st.indexes[id] = fresh; if (st.book === id) { st.index = fresh; if (cur()) renderToc(); }
+    if (document.body.classList.contains('lib-on')) renderLibrary();
+  });
   if (ix) st.indexes[id] = ix; return ix;
 }
 async function loadIndex() { st.indexes = {}; await loadLibrary(); st.index = await loadBookIndex(st.book || 'jeja'); return st.index; }
 async function loadLesson(lid) {
   if (st.lessons[lid]) return st.lessons[lid];
-  const L = await B.getLesson(lid);
+  // 과 본문: 저장본으로 바로 열고, 교재가 고쳐졌으면 뒤에서 받아 다음 화면부터 반영
+  const L = prepLesson(await B.getLesson(lid, fresh => {
+    st.lessons[lid] = prepLesson(fresh);
+    if (st.lid === lid && !busyEditing()) { const y = $('#reader').scrollTop; renderReader(); $('#reader').scrollTop = y; toast('교재 내용이 새로 고쳐져 반영했습니다'); }
+  }));
+  st.lessons[lid] = L; return L;
+}
+function prepLesson(L) {
   L.blockUnit = {}; L.blockMap = {};
   L.units.forEach((u, i) => u.blocks.forEach(b => { L.blockUnit[b.id] = i; L.blockMap[b.id] = b; }));
   L.cover = L.units[0] && L.units[0].title === '표지' ? L.units[0] : null;
   L.body = L.units.filter(u => u !== L.cover);
-  st.lessons[lid] = L; return L;
+  return L;
 }
 const cur = () => st.lessons[st.lid];
 
@@ -353,7 +369,17 @@ function ansBoxHTML(id, rows, ph) {
 <canvas aria-label="손글씨 쓰는 곳"></canvas><button type="button" class="ink-start" data-ink-t="start">✍ 눌러서 쓰기</button></div></div>`;
 }
 function setSaved(id, ok) { const s = $(`.ans-box[data-box="${id}"] .saved`); if (s) { s.textContent = ok ? '저장됨' : '저장하지 못했습니다 (인터넷 확인)'; s.classList.toggle('bad', !ok); } }
-function applyAFont() { document.body.dataset.afont = Store.pref('ansFont', 'gaegu'); growAll(); }
+/* 글꼴은 필요할 때만 받기 (처음 열 때 빨라짐) */
+const FONT_URL = { ja: 'Noto+Sans+JP:wght@400;500', ar: 'Noto+Naskh+Arabic:wght@400;600', en: 'Source+Serif+4:ital,wght@0,400;0,600;1,400',
+  gowun: 'Gowun+Batang:wght@400;700', gaegu: 'Gaegu:wght@400;700', pen: 'Nanum+Pen+Script', melody: 'Hi+Melody', gamja: 'Gamja+Flower' };
+const fontsOn = new Set();
+function needFont(k) {
+  if (!FONT_URL[k] || fontsOn.has(k)) return; fontsOn.add(k);
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = `https://fonts.googleapis.com/css2?family=${FONT_URL[k]}&display=swap`;
+  if (['gaegu', 'pen', 'melody', 'gamja'].includes(k)) l.onload = () => growAll();
+  document.head.appendChild(l);
+}
+function applyAFont() { const f = Store.pref('ansFont', 'gaegu'); needFont(f); document.body.dataset.afont = f; growAll(); }
 /* 쓴 만큼 칸이 아래로 늘어남 (스크롤 위치가 튀지 않게 지킴) */
 function grow(ta) {
   if (!ta.offsetParent) return;
@@ -367,6 +393,7 @@ if (document.fonts) document.fonts.ready.then(growAll);
 /* 글씨체 고르기 */
 const afPop = document.createElement('div'); afPop.className = 'afont-pop'; afPop.hidden = true; afPop.setAttribute('role', 'menu'); document.body.appendChild(afPop);
 function openAFont(btn) {
+  ['gaegu', 'pen', 'melody', 'gamja'].forEach(needFont);
   const cur = Store.pref('ansFont', 'gaegu');
   afPop.innerHTML = `<div class="afp-h">답 칸 글씨체</div>` + AFONTS.map(([k, n, d]) => `<button type="button" role="menuitemradio" aria-checked="${k === cur}" data-afont="${k}" class="${k === cur ? 'on' : ''}"><span class="afp-s af-${k}">하나님은 사랑이십니다</span><small>${n} · ${d}</small></button>`).join('');
   afPop.hidden = false;
@@ -2068,9 +2095,10 @@ function renderNotes() {
   const byL = {}; items.forEach(i => (byL[i.lid] = byL[i.lid] || []).push(i));
   const order = st.index.lessons.map(l => l.id).filter(id => byL[id]);
   const n = $('#notes');
-  if (!order.length) { n.innerHTML = `<p class="empty">아직 표시한 곳이 없습니다.<br>본문 글자를 드래그해서 선택하면 형광펜·밑줄·메모 도구가 나타납니다.</p>`; return; }
+  const viewBtn = `<button type="button" class="view-open only-mob" data-view-open>Aa 보기 설정 <small>글자 크기 · 정렬 · 성경 구절</small></button>`;
+  if (!order.length) { n.innerHTML = viewBtn + `<p class="empty">아직 표시한 곳이 없습니다.<br>본문 글자를 드래그해서 선택하면 형광펜·밑줄·메모 도구가 나타납니다.</p>`; return; }
   const sm = stickyMode();
-  n.innerHTML = `<div class="st-mode"><span>메모 포스트잇</span><div class="seg">${[['auto', '자동'], ['below', '문단 아래'], ['off', '숨기기']].map(([k, t]) => `<button type="button" data-sticky="${k}" class="${sm === k ? 'on' : ''}">${t}</button>`).join('')}</div></div><div class="nlist">${order.map(lid => {
+  n.innerHTML = viewBtn + `<div class="st-mode"><span>메모 포스트잇</span><div class="seg">${[['auto', '자동'], ['below', '문단 아래'], ['off', '숨기기']].map(([k, t]) => `<button type="button" data-sticky="${k}" class="${sm === k ? 'on' : ''}">${t}</button>`).join('')}</div></div><div class="nlist">${order.map(lid => {
     const L = st.index.lessons.find(l => l.id === lid);
     const list = byL[lid].sort((a, b) => a.block < b.block ? -1 : a.block > b.block ? 1 : a.at - b.at);
     return `<div class="ngroup">${lessonNo(L) ? L.no + '과 ' : ''}${esc(L.title)} · ${list.length}</div>` + list.map(i => i.kind === 'mink'
@@ -2256,12 +2284,37 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideBar();
 const FS = [15, 16, 17, 18, 20, 22];
 /* 본문 정렬: 책처럼(양쪽 정렬 + 글자 단위 줄바꿈, 기본) → 양쪽 정렬(단어 유지) → 왼쪽 정렬 */
 const ALIGNS = [['book', '책처럼 양쪽 정렬 (간격 고르게)'], ['justify', '양쪽 정렬 (단어 안 끊김)'], ['left', '왼쪽 정렬']];
+/* 보기 메뉴: 본문 정렬 + 성경 구절 표시 */
+const VSTYLES = [['card', '말씀 상자', '고운바탕 글씨 · 초록 · 연한 바탕'], ['ink', '말씀 글씨', '고운바탕 글씨 · 갈색 · 바탕 없음'], ['plain', '기본', '본문과 같은 글씨']];
 function applyAlign() {
   const a = Store.pref('align', 'book'); const i = Math.max(0, ALIGNS.findIndex(x => x[0] === a));
   document.body.classList.remove('al-left', 'al-book', 'al-word'); document.body.classList.add({ book: 'al-book', justify: 'al-word', left: 'al-left' }[ALIGNS[i][0]]);
-  $('#fs-al').setAttribute('aria-pressed', a === 'left' ? 'false' : 'true'); $('#fs-al').title = '지금: ' + ALIGNS[i][1] + ' · 누르면 바뀜';
+  const v = Store.pref('vstyle', 'card'); document.body.dataset.vstyle = VSTYLES.some(x => x[0] === v) ? v : 'card';
+  if (document.body.dataset.vstyle !== 'plain') needFont('gowun');
 }
-$('#fs-al').addEventListener('click', () => { const a = Store.pref('align', 'book'); const n = ALIGNS[(Math.max(0, ALIGNS.findIndex(x => x[0] === a)) + 1) % ALIGNS.length]; Store.setPref('align', n[0]); applyAlign(); toast(n[1]); });
+const viewPop = document.createElement('div'); viewPop.className = 'view-pop'; viewPop.hidden = true; viewPop.setAttribute('role', 'dialog'); viewPop.setAttribute('aria-label', '보기 설정'); document.body.appendChild(viewPop);
+function renderViewPop() {
+  const a = Store.pref('align', 'book'), v = document.body.dataset.vstyle;
+  viewPop.innerHTML = `<div class="vp-h vp-fs">글자 크기 <span><button type="button" data-fs="-1" aria-label="글자 작게">가−</button><button type="button" data-fs="1" aria-label="글자 크게">가+</button></span></div><div class="vp-h">본문 정렬</div>` + ALIGNS.map(([k, n]) => `<button type="button" data-al="${k}" class="${k === a ? 'on' : ''}" aria-pressed="${k === a}">${esc(n)}</button>`).join('') +
+    `<div class="vp-h">성경 구절</div>` + VSTYLES.map(([k, n, d]) => `<button type="button" data-vs="${k}" class="vs-opt ${k === v ? 'on' : ''}" aria-pressed="${k === v}"><span class="vs-demo vs-${k}">너는 그리스도 예수의 좋은 병사로</span><small>${n} · ${d}</small></button>`).join('');
+}
+function openViewPop(btn) {
+  if (!viewPop.hidden) { viewPop.hidden = true; return; }
+  needFont('gowun'); renderViewPop(); viewPop.hidden = false;
+  const r = btn.getBoundingClientRect(), w = viewPop.offsetWidth, h = viewPop.offsetHeight;
+  viewPop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+  let top = r.bottom + h + 8 < innerHeight ? r.bottom + 6 : r.top - h - 6;
+  viewPop.style.top = Math.max(8, Math.min(innerHeight - h - 8, top)) + 'px';
+}
+$('#fs-al').addEventListener('click', () => openViewPop($('#fs-al')));
+document.addEventListener('click', e => { const b = e.target.closest('[data-view-open]'); if (b) openViewPop(b); });
+viewPop.addEventListener('click', e => {
+  const al = e.target.closest('[data-al]'), vs = e.target.closest('[data-vs]'), fz = e.target.closest('[data-fs]');
+  if (fz) { const i = FS.indexOf(Store.pref('fs', 17)); setFs(FS[Math.min(FS.length - 1, Math.max(0, i + +fz.dataset.fs))]); return; }
+  if (al) Store.setPref('align', al.dataset.al); else if (vs) Store.setPref('vstyle', vs.dataset.vs); else return;
+  applyAlign(); renderViewPop();
+});
+document.addEventListener('pointerdown', e => { if (!viewPop.hidden && !e.target.closest('.view-pop, #fs-al, [data-view-open]')) viewPop.hidden = true; }, true);
 function setFs(v) { document.documentElement.style.setProperty('--fs', v + 'px'); Store.setPref('fs', v); growAll(); }
 $('#fs-up').addEventListener('click', () => { const i = FS.indexOf(Store.pref('fs', 17)); setFs(FS[Math.min(FS.length - 1, i + 1)]); });
 $('#fs-dn').addEventListener('click', () => { const i = FS.indexOf(Store.pref('fs', 17)); setFs(FS[Math.max(0, i - 1)]); });
@@ -2407,7 +2460,7 @@ let lastSync = Date.now();
 async function syncNow(force) {
   if (!cur() || (!force && Date.now() - lastSync < 20000)) return; lastSync = Date.now();
   try {
-    await Store.load(); await Store.loadAtts(st.lid);
+    await Store.load(); if (attsFor !== st.lid) await Store.loadAtts(st.lid);
     applyMarks(); renderNotes(); refreshAtts(); renderToc();
     refreshAns();
   } catch (e) { console.error(e); }
@@ -2920,7 +2973,7 @@ async function applyTr() {
   $('#btn-tr .n').textContent = trOn() ? trActive().length : '';
   trClear(r);
   if (!trOn() || !cur()) return;
-  const langs = trActive(); const lid = st.lid;
+  const langs = trActive(); const lid = st.lid; langs.forEach(needFont);
   const data = await Promise.all(langs.map(l => trLoad(lid, l)));
   if (my !== trSeq || lid !== st.lid) return;
   const pick0 = Store.pref('trMode', 'auto'); const pick = r.classList.contains('mink') && pick0 !== 'sent' ? 'para' : pick0;   // 여백 필기 중엔 번역을 문단 아래로
@@ -3205,8 +3258,11 @@ $('#btn-copy-uid').addEventListener('click', () => {
 
 async function enterApp(info) {
   gate('loading');
-  await Store.load();
+  // 내 기록 · 서재 목록 · 성경 목록을 한꺼번에 불러옴 (예전엔 하나씩 차례로 기다렸음)
   B.watchUser(onLive);
+  const libP = loadLibrary().then(() => loadBookIndex('jeja'));
+  const bibP = loadBooks().catch(() => {});
+  await Store.load();
   setFs(Store.pref('fs', 17)); setPenColor(Store.pref('pen', 'y')); applyAFont(); applyAlign();
   $('#acct-name').textContent = info.name + (info.role === 'admin' ? ' · 관리자' : info.role === 'teacher' ? ' · 강사' : '');
   $('#btn-admin').hidden = !(info.role === 'admin' && B.kind === 'firebase');
@@ -3215,9 +3271,7 @@ async function enterApp(info) {
   document.body.dataset.role = info.role || 'member'; st.me = info;
   $('#btn-logout').hidden = B.kind !== 'firebase';
   setupTTS();
-  await loadLibrary();
-  await loadBooks().catch(() => {});
-  st.index = await loadBookIndex('jeja');
+  st.index = await libP; await bibP;
   gate('none');
   const anyBook = st.library.some(b => b.id !== 'jeja' && canSee(b));
   if ((!st.index || !firstReady()) && !anyBook) {
@@ -3241,7 +3295,16 @@ async function enterApp(info) {
 }
 
 (async function start() {
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const t0 = Date.now(), had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(r => r.update().catch(() => {})).catch(() => {});
+    // 새 버전이 설치되면: 앱을 막 열었을 땐 바로 새로고침, 쓰는 중이면 알림만
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!had) return;
+      if (Date.now() - t0 < 12000) location.reload();
+      else toast('새 버전이 준비됐습니다 — 앱을 다시 열면 적용됩니다');
+    });
+  }
   gate('loading');
   B = await createBackend();
   let entered = false;

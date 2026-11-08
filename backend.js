@@ -27,6 +27,39 @@ async function FirebaseBackend(config) {
   const u = () => { if (!user) throw new Error('로그인이 필요합니다'); return user.uid; };
   const pageCache = new Map();
   let myRole = null;
+  /* 빠르게 열기: 기기에 저장된 사본이 있으면 바로 쓰고, 뒤에서 서버의 최신본을 받아 바뀐 경우에만 알려줌 */
+  async function fastJson(ref, onFresh) {
+    let cached = null;
+    try { const c = await F.getDocFromCache(ref); if (c.exists()) cached = c.data(); } catch (e) { /* 저장본 없음 */ }
+    if (cached) {
+      F.getDocFromServer(ref).then(s => { if (!s.exists() || !onFresh) return; const v = s.data(); if (v.json !== cached.json) onFresh(JSON.parse(v.json), v); }).catch(() => {});
+      return cached;
+    }
+    const s = await F.getDoc(ref); return s.exists() ? s.data() : null;
+  }
+  /* 내 형광펜·메모·답·진도: 실시간 연결 하나로 처음 불러오기와 다른 기기 변경 알림을 함께 처리 (예전엔 두 번 받았음) */
+  let live = null;
+  function ensureLive() {
+    if (live) return live;
+    const uid = u(); live = { data: {}, cb: null, offs: [] };
+    let resolve; live.ready = new Promise(r => { resolve = r; });
+    const got = new Set(), names = ['marks', 'answers', 'done'];
+    const conv = {
+      marks: snap => { const marks = []; snap.forEach(x => { const g = x.data(); (g.segs || []).forEach((s, i) => marks.push({ id: x.id + '-' + i, gid: x.id, lid: g.lid, block: s.block, ...(s.tl ? { tl: s.tl, k: s.k } : {}), s: s.s, e: s.e, quote: s.quote, c: g.c, note: i === 0 ? (g.note || '') : '', ...(i === 0 && g.nc ? { nc: g.nc } : {}), photos: i === 0 ? (g.photos || []) : [], at: g.at })); }); return marks; },
+      answers: snap => { const o = {}; snap.forEach(x => { o[x.id] = x.data(); }); return o; },
+      done: snap => { const o = {}; snap.forEach(x => { o[x.id] = x.data().at; }); return o; },
+    };
+    const first = n => { if (got.has(n)) return; got.add(n); if (got.size === names.length) resolve(); };
+    names.forEach(n => live.offs.push(F.onSnapshot(F.collection(db, 'users', uid, n), snap => {
+      // 이 기기에 저장본이 비어 있으면(오랜만에 열었을 때) 서버 응답을 기다림
+      if (!got.has(n) && snap.metadata.fromCache && snap.empty && navigator.onLine) return;
+      live.data[n] = conv[n](snap);
+      if (!got.has(n)) first(n); else if (live.cb) live.cb({ [n]: live.data[n] });
+    }, e => { console.error(n, e); if (!live.data[n]) live.data[n] = n === 'marks' ? [] : {}; first(n); })));
+    setTimeout(() => names.forEach(n => { if (!live.data[n]) live.data[n] = n === 'marks' ? [] : {}; first(n); }), 10000);
+    return live;
+  }
+  let prefsLoaded = false;
 
   // 접속 기록: 로그인(앱 열기)할 때마다 한 줄. 같은 기기에서 30분 안에 다시 열면 중복으로 남기지 않음
   async function logLogin(fu, role, kind) {
@@ -56,6 +89,19 @@ async function FirebaseBackend(config) {
       A.onAuthStateChanged(auth, async fu => {
         user = fu;
         if (!fu) return cb({ state: 'out' });
+        // 이 기기에서 이미 확인된 회원이면 바로 들어가고, 회원 정보는 뒤에서 다시 확인 (바뀌었으면 새로고침)
+        const rk = 'jesam.role.' + fu.uid; let known = null;
+        try { known = localStorage.getItem(rk); } catch (e) {}
+        if (known) {
+          myRole = known;
+          cb({ state: 'in', reason: 'none', uid: fu.uid, name: fu.displayName || fu.email, email: fu.email, role: known });
+          F.getDocFromServer(d('members', fu.uid)).then(m => {
+            const r = m.exists() ? m.data().role : null;
+            if (r !== known) { try { r ? localStorage.setItem(rk, r) : localStorage.removeItem(rk); } catch (e) {} location.reload(); }
+          }).catch(() => {});
+          logLogin(fu, known, 'in');
+          return;
+        }
         let role = null, reason = 'none';
         try { const m = await F.getDoc(d('members', fu.uid)); role = m.exists() ? m.data().role : null; } catch (e) { role = null; }
         // 아직 회원이 아니면: 관리자가 등록해 둔 초대(구글 메일)가 있는지 확인하고 자동 가입
@@ -71,6 +117,7 @@ async function FirebaseBackend(config) {
           } catch (e) { console.warn('invite', e); }
         }
         myRole = role;
+        try { if (role) localStorage.setItem('jesam.role.' + fu.uid, role); } catch (e) {}
         logLogin(fu, role, role ? 'in' : reason === 'stopped' ? 'stopped' : 'denied');
         cb({ state: role ? 'in' : 'nomember', reason, uid: fu.uid, name: fu.displayName || fu.email, email: fu.email, role });
       });
@@ -84,13 +131,13 @@ async function FirebaseBackend(config) {
         throw e;
       }
     },
-    signOut: () => A.signOut(auth),
+    signOut: () => { try { Object.keys(localStorage).filter(k => k.startsWith('jesam.role.')).forEach(k => localStorage.removeItem(k)); } catch (e) {} return A.signOut(auth); },
 
     // 서재: 교재 목록 (lessons/_library) · 교재별 목차 (lessons/_index = 제자의 삶, lessons/_index_cs … = 새 교재)
-    async getLibrary() { try { const s = await F.getDoc(d('lessons', '_library')); return s.exists() ? JSON.parse(s.data().json) : null; } catch (e) { return null; } },
+    async getLibrary(onFresh) { try { const v = await fastJson(d('lessons', '_library'), onFresh); return v ? JSON.parse(v.json) : null; } catch (e) { return null; } },
     putLibrary: list => F.setDoc(d('lessons', '_library'), { json: JSON.stringify(list), at: Date.now() }),
-    async getIndex(doc = '_index') { try { const s = await F.getDoc(d('lessons', doc)); return s.exists() ? JSON.parse(s.data().json) : null; } catch (e) { if (e.code === 'permission-denied') return null; throw e; } },
-    async getLesson(lid) { const s = await F.getDoc(d('lessons', lid)); if (!s.exists()) throw new Error(lid + ' 데이터가 없습니다'); return JSON.parse(s.data().json); },
+    async getIndex(doc = '_index', onFresh) { try { const v = await fastJson(d('lessons', doc), onFresh); return v ? JSON.parse(v.json) : null; } catch (e) { if (e.code === 'permission-denied') return null; throw e; } },
+    async getLesson(lid, onFresh) { const v = await fastJson(d('lessons', lid), onFresh); if (!v) throw new Error(lid + ' 데이터가 없습니다'); return JSON.parse(v.json); },
     async pageUrl(p) {
       if (pageCache.has(p)) return pageCache.get(p);
       const s = await F.getDoc(d('pages', 'p' + p)); const v = s.exists() ? s.data().img : null;
@@ -98,13 +145,12 @@ async function FirebaseBackend(config) {
     },
 
     async loadUser() {
-      const uid = u(); const out = { marks: [], answers: {}, done: {}, prefs: {} };
-      const [m, a, dn, pf] = await Promise.all(['marks', 'answers', 'done'].map(c => F.getDocs(F.collection(db, 'users', uid, c))).concat([F.getDoc(d('users', uid, 'prefs', 'main'))]));
-      m.forEach(x => { const g = x.data(); (g.segs || []).forEach((s, i) => out.marks.push({ id: x.id + '-' + i, gid: x.id, lid: g.lid, block: s.block, ...(s.tl ? { tl: s.tl, k: s.k } : {}), s: s.s, e: s.e, quote: s.quote, c: g.c, note: i === 0 ? (g.note || '') : '', ...(i === 0 && g.nc ? { nc: g.nc } : {}), photos: i === 0 ? (g.photos || []) : [], at: g.at })); });
-      a.forEach(x => { out.answers[x.id] = x.data(); });
-      dn.forEach(x => { out.done[x.id] = x.data().at; });
-      if (pf.exists()) out.prefs = pf.data();
-      return out;
+      const uid = u(); const L = ensureLive();
+      const pref = d('users', uid, 'prefs', 'main');
+      // 설정: 처음엔 저장본을 바로 쓰고, 이후(앱으로 돌아올 때)는 서버의 최신 설정
+      const pfP = (prefsLoaded ? F.getDoc(pref) : F.getDocFromCache(pref).catch(() => F.getDoc(pref))).catch(() => null);
+      const [, pf] = await Promise.all([L.ready, pfP]); prefsLoaded = true;
+      return { marks: (L.data.marks || []).slice(), answers: { ...(L.data.answers || {}) }, done: { ...(L.data.done || {}) }, prefs: pf && pf.exists() ? pf.data() : {} };
     },
     saveMark: (gid, g) => F.setDoc(d('users', u(), 'marks', gid), g),
     deleteMark: gid => F.deleteDoc(d('users', u(), 'marks', gid)),
@@ -113,16 +159,7 @@ async function FirebaseBackend(config) {
     setPrefs: p => F.setDoc(d('users', u(), 'prefs', 'main'), p),
 
     // 실시간: 내 형광펜·메모·답·진도가 다른 기기에서 바뀌면 바로 알려줌
-    watchUser(cb) {
-      const uid = u(); const offs = [];
-      offs.push(F.onSnapshot(F.collection(db, 'users', uid, 'marks'), snap => {
-        const marks = []; snap.forEach(x => { const g = x.data(); (g.segs || []).forEach((s, i) => marks.push({ id: x.id + '-' + i, gid: x.id, lid: g.lid, block: s.block, ...(s.tl ? { tl: s.tl, k: s.k } : {}), s: s.s, e: s.e, quote: s.quote, c: g.c, note: i === 0 ? (g.note || '') : '', ...(i === 0 && g.nc ? { nc: g.nc } : {}), photos: i === 0 ? (g.photos || []) : [], at: g.at })); });
-        cb({ marks });
-      }, e => console.error('marks', e)));
-      offs.push(F.onSnapshot(F.collection(db, 'users', uid, 'answers'), snap => { const answers = {}; snap.forEach(x => { answers[x.id] = x.data(); }); cb({ answers }); }, e => console.error('answers', e)));
-      offs.push(F.onSnapshot(F.collection(db, 'users', uid, 'done'), snap => { const done = {}; snap.forEach(x => { done[x.id] = x.data().at; }); cb({ done }); }, e => console.error('done', e)));
-      return () => offs.forEach(f => f());
-    },
+    watchUser(cb) { const L = ensureLive(); L.cb = cb; return () => { L.cb = null; }; },
     watchAtts(lid, cb) {
       const qs = attQueries(lid); const parts = qs.map(() => new Map()); const ready = qs.map(() => false);
       const emit = () => { if (!ready.every(Boolean)) return; const all = new Map(); parts.forEach(p => p.forEach((v, k) => all.set(k, v))); cb(attSort(all)); };

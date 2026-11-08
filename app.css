@@ -1009,3 +1009,36 @@ body.al-book .bk p.blk:not(.right):not(.cite),body.al-book .bk .trb .tl-ja,body.
 .dl-act a{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:13px;font-weight:500;white-space:nowrap}
 .dl-act a.primary{background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
 @media (max-width:520px){.dl-card{flex-wrap:wrap}.dl-act{width:100%;justify-content:stretch}.dl-act a{flex:1;justify-content:center}}
+
+/* ===== v0.25 성경 구절 표시 (보기 메뉴에서 선택: 말씀 상자 · 말씀 글씨 · 기본) ===== */
+:root{--v-ink:#1f4a34;--v-bg:#f5f2e8;--v-line:#e4dcc6;--v-ref:#5b6f62;--v-brown:#7a4317}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--v-ink:#bfe0cc;--v-bg:rgba(255,255,255,.045);--v-line:rgba(255,255,255,.1);--v-ref:#9fb5a8;--v-brown:#e2b48a}}
+:root[data-theme="dark"]{--v-ink:#bfe0cc;--v-bg:rgba(255,255,255,.045);--v-line:rgba(255,255,255,.1);--v-ref:#9fb5a8;--v-brown:#e2b48a}
+/* 말씀 상자 (기본) */
+body[data-vstyle="card"] .bk .verse{font-family:"Gowun Batang",var(--serif);font-size:.97em;line-height:1.95;color:var(--v-ink);background:var(--v-bg);border:1px solid var(--v-line);border-left:0;border-radius:12px;padding:12px 18px 13px;margin:10px 0 16px}
+body[data-vstyle="card"] .bk .verse .ref{display:inline-block;font-family:var(--sans);font-size:12px;font-weight:700;letter-spacing:.3px;color:var(--v-ref);background:transparent;margin-right:8px}
+body[data-vstyle="card"] .bk .vq,body[data-vstyle="ink"] .bk .vq{font-family:"Gowun Batang",var(--serif);color:var(--v-ink)}
+/* 말씀 글씨: 바탕 없이 글씨만 */
+body[data-vstyle="ink"] .bk .verse{font-family:"Gowun Batang",var(--serif);font-size:.97em;line-height:1.95;color:var(--v-brown);border-left:2px solid var(--v-brown);padding:2px 0 2px 16px;margin:10px 0 16px}
+body[data-vstyle="ink"] .bk .verse .ref{font-family:var(--sans);font-size:12px;font-weight:700;color:var(--v-brown);opacity:.85;margin-right:8px}
+body[data-vstyle="ink"] .bk .vq{color:var(--v-brown)}
+/* 번역(문단 아래) 속 성경 구절도 같은 글씨 */
+body[data-vstyle="card"] .bk .verse + .trb,body[data-vstyle="ink"] .bk .verse + .trb{margin-top:-8px}
+/* 보기 메뉴 */
+.view-pop{position:fixed;z-index:80;width:272px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:6px;font-family:var(--sans)}
+.view-pop .vp-h{font-size:12px;color:var(--muted);padding:8px 8px 4px}
+.view-pop button{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:8px;font-size:14px;line-height:1.35;color:var(--ink)}
+.view-pop button:hover{background:var(--brand-soft)}
+.view-pop button.on{background:var(--brand-soft);box-shadow:inset 3px 0 0 var(--brand);font-weight:600}
+.view-pop .vs-opt small{display:block;margin-top:3px;font-size:11.5px;color:var(--muted);font-weight:400}
+.vs-demo{display:block;font-size:14px}
+.vs-demo.vs-card{font-family:"Gowun Batang",serif;color:var(--v-ink);background:var(--v-bg);border:1px solid var(--v-line);border-radius:8px;padding:4px 8px}
+.vs-demo.vs-ink{font-family:"Gowun Batang",serif;color:var(--v-brown);border-left:2px solid var(--v-brown);padding-left:8px}
+.vs-demo.vs-plain{padding-left:2px}
+.view-pop .vp-fs{display:flex;align-items:center;justify-content:space-between}
+.view-pop .vp-fs span{display:flex;gap:4px}
+.view-pop .vp-fs button{width:auto;padding:4px 12px;border:1px solid var(--line);border-radius:999px;font-size:13px;color:var(--ink)}
+.view-open{display:none;width:100%;text-align:left;margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface,var(--bg));font-family:var(--sans);font-size:14px;font-weight:700;color:var(--ink)}
+.view-open small{font-weight:400;color:var(--muted);font-size:12px;margin-left:6px}
+@media (max-width:759px){.view-open{display:block}}
+.view-pop{max-height:calc(100vh - 16px);overflow:auto}
