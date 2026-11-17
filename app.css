@@ -1042,3 +1042,6 @@ body[data-vstyle="card"] .bk .verse + .trb,body[data-vstyle="ink"] .bk .verse + 
 .view-open small{font-weight:400;color:var(--muted);font-size:12px;margin-left:6px}
 @media (max-width:759px){.view-open{display:block}}
 .view-pop{max-height:calc(100vh - 16px);overflow:auto}
+
+/* v0.26 내려받기 카드: 만든 사람 안내 */
+.dl-t .dl-note{margin-top:4px;padding:5px 8px;border-radius:6px;background:var(--brand-soft);color:var(--ink);font-size:12px;line-height:1.45}

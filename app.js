@@ -214,6 +214,10 @@ function unitHTML(u, i) {
  * match: 그 문장에 들어 있는 글자(판이 달라도 찾아감) · ids: 정확한 문단 번호(있으면 먼저) */
 const DOWNLOADS = [
   { series: 'jeja', no: 8, ids: ['M08-B020'], match: /입영\s*통지서/, title: '그리스도의 군대 입영 통지서', sub: 'PDF · A4 1장 — 인쇄해서 직접 써 보세요', file: 'files/enlistment-notice.pdf', name: '그리스도의 군대 입영 통지서.pdf' },
+  { series: 'jeja', no: 10, match: /혼자\s*있을\s*때\s*주로\s*하는\s*일/, title: '혼자 있는 나의 24시간 — 활동지', sub: 'PDF · A4 2장(양면) — 인쇄해서 연필로 써 보세요',
+    note: '※ 교재 내용이 아닙니다. 이현우가 이 질문을 위해 따로 만들어 올린 활동지입니다.',
+    files: [{ label: '컬러', file: 'files/alone-time-color.pdf', name: '혼자 있는 나의 24시간 활동지 (컬러).pdf' },
+            { label: '흑백 인쇄용', file: 'files/alone-time-bw.pdf', name: '혼자 있는 나의 24시간 활동지 (흑백용).pdf', primary: true }] },
 ];
 function placeDownloads(r) {
   const L = cur(), bk = curBook(); if (!L || !bk) return;
@@ -224,8 +228,10 @@ function placeDownloads(r) {
     let at = el; while (at.nextElementSibling && at.nextElementSibling.classList.contains('ans-box')) at = at.nextElementSibling;
     const card = document.createElement('div'); card.className = 'dl-card';
     card.innerHTML = `<span class="dl-ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path></svg><b>PDF</b></span>
-      <span class="dl-t"><b>${esc(d.title)}</b><small>${esc(d.sub || '')}</small></span>
-      <span class="dl-act"><a href="${d.file}" target="_blank" rel="noopener">열어 보기</a><a class="primary" href="${d.file}" download="${esc(d.name || '')}">내려받기</a></span>`;
+      <span class="dl-t"><b>${esc(d.title)}</b><small>${esc(d.sub || '')}</small>${d.note ? `<small class="dl-note">${esc(d.note)}</small>` : ''}</span>
+      <span class="dl-act">${d.files
+        ? `<a href="${d.files[0].file}" target="_blank" rel="noopener">열어 보기</a>` + d.files.map(f => `<a class="${f.primary ? 'primary' : ''}" href="${f.file}" download="${esc(f.name || '')}">${esc(f.label)} 받기</a>`).join('')
+        : `<a href="${d.file}" target="_blank" rel="noopener">열어 보기</a><a class="primary" href="${d.file}" download="${esc(d.name || '')}">내려받기</a>`}</span>`;
     at.after(card);
   });
 }
