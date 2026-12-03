@@ -3,7 +3,7 @@
  *   새 버전은 이 파일(sw.js)의 CACHE 이름이 바뀌면 새 파일 전체를 한꺼번에 받아 두고 자동으로 바꿈.
  *   → 앱 파일을 GitHub에 올릴 때는 sw.js도 꼭 함께 올립니다.
  * 교재 본문·원본 사진·내 표시는 Firestore가 기기에 따로 보관합니다(오프라인 열람). */
-const CACHE = 'jesam-v0.26';
+const CACHE = 'jesam-v0.27'; // v0.27 관제탑 통계 자리
 const BIBLE = 'jesam-bible-v1'; // 성경 자료는 바뀌지 않으므로 한 번 받으면 기기에 보관
 const FONTS = 'jesam-fonts-v1'; // 글꼴·Firebase 프로그램: 버전 주소라 바뀌지 않음
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'backend.js', 'imgedit.js', 'bible.js', 'tts.js', 'firebase-config.js', 'manifest.webmanifest',
